@@ -1,0 +1,85 @@
+# secagent demo workflow. It runs only when someone presses "Run workflow" (Actions tab > secagent):
+# no schedule, no trigger on push, so the Claude key is never spent unattended.
+#
+#   1/5 FIND     Semgrep, Bandit, Gitleaks, OSV-Scanner, Trivy and pip-audit scan the repository
+#   2/5 JUDGE    Claude reads each code finding with its code and the tool's explanation
+#   3/5 RANK     known exploitation (CISA KEV), likelihood (EPSS), exposure, days since the fix came out
+#   4/5 FIX      Claude proposes fixes; a fix is kept only if the same tool and the tests prove it
+#   5/5 DELIVER  report on this run's page, findings in the Security tab, proven fixes as a pull request
+#
+# Secret (Settings > Secrets and variables > Actions): ANTHROPIC_API_KEY. Without it the run still works:
+# the tools find and secagent ranks, but nobody judges the code findings and no code fix is written.
+name: secagent
+
+on:
+  workflow_dispatch:
+    inputs:
+      open_pr:
+        description: "Open a pull request with the proven fixes"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write          # push the fix branch
+  pull-requests: write     # open the fix pull request
+  security-events: write   # findings in the Security tab
+
+concurrency:
+  group: secagent
+  cancel-in-progress: false
+
+jobs:
+  secagent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install secagent and the tools it orchestrates
+        run: |
+          pip install -q ./tools/secagent
+          mkdir -p "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          BIN="$HOME/.local/bin" sh "$(python -c 'import secagent,os;print(os.path.join(os.path.dirname(secagent.__file__),"templates","install-engines.sh"))')"
+          pip install -q -r requirements-test.txt
+
+      - name: Find, judge, rank, fix, deliver
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          OPEN_PR: ${{ inputs.open_pr }}
+          PYTHONUNBUFFERED: "1"    # each stage shows in the log as it happens, not all at the end
+        run: |
+          PR=""
+          if [ "$OPEN_PR" = "true" ]; then PR="--mr"; fi
+          secagent . --online --fix $PR --out secagent_out
+
+      - name: Put the report on this page
+        if: always()
+        run: |
+          if [ -f secagent_out/report.md ]; then
+            cat secagent_out/report.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "secagent wrote no report: open the step above to see why." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Findings to the Security tab
+        if: always() && hashFiles('secagent_out/report.sarif') != ''
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
+        with:
+          sarif_file: secagent_out/report.sarif
+          category: secagent
+
+      - name: Keep the full output (report, patches)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: secagent-report
+          path: secagent_out/
+          if-no-files-found: ignore

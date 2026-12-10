@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "secagent"
+version = "2.0.0"
+description = "Security agent for any repository: find, judge with an LLM, rank by real risk, fix only what tests prove."
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []
+license = { text = "Internal use" }
+
+[project.optional-dependencies]
+tls = ["truststore>=0.9"]
+engines = ["semgrep"]
+
+[project.scripts]
+secagent = "secagent.cli:run"
+
+[tool.setuptools]
+packages = ["secagent"]
+
+[tool.setuptools.package-data]
+secagent = ["templates/*", "rules/semgrep/*.yml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+norecursedirs = ["fixtures", "data"]

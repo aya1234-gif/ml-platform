@@ -1,0 +1,22 @@
+# Runs before every commit, on the developer's laptop (no network, a few seconds).
+# Activate once per clone:  pip install pre-commit && pre-commit install   (secagent init does it when it can)
+repos:
+  - repo: https://github.com/kynan/nbstripout
+    rev: 0.8.1
+    hooks:
+      - id: nbstripout               # strips notebook outputs (where tokens and data leak)
+  - repo: https://github.com/PyCQA/bandit
+    rev: 1.8.0
+    hooks:
+      - id: bandit                   # risky Python
+        args: ["-q", "-ll", "-x", "tests"]
+  - repo: local
+    hooks:
+      - id: secagent                 # secrets, with Gitleaks (install the gitleaks binary: without it this hook
+        name: secagent               # prints "gitleaks NOT RUN" and checks nothing)
+        entry: secagent . --llm off --tools gitleaks --quiet --fail-on high --out .secagent
+        language: system
+        pass_filenames: false
+        verbose: true                # show "gitleaks NOT RUN" even when the hook passes
+# Gitleaks' own hook (id: gitleaks, repo github.com/gitleaks/gitleaks) builds from Go source: add it only
+# where Go is installed. Otherwise install the gitleaks binary and the secagent hook above runs it.

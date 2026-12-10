@@ -1,0 +1,73 @@
+# Servers started on every interface without authentication. Run by secagent next to the
+# registry rules; the "secagent-severity-*" tag is read by secagent.sarif (SARIF has no "critical").
+rules:
+  - id: secagent.exposure.jupyter-all-interfaces
+    languages: [regex]
+    severity: ERROR
+    message: >-
+      Jupyter listens on all interfaces: anyone who reaches the port gets a Python shell.
+      Bind to 127.0.0.1 and reach it via SSH tunnel or a reverse proxy with authentication.
+    pattern-regex: (--ip[= ]['"]?0\.0\.0\.0|ServerApp\.ip\s*=\s*['"]0\.0\.0\.0)
+    paths: &scripts
+      include: ["*.sh", "*.yml", "*.yaml", "*.py", "*.cfg", "*.toml", "*.service", "*.conf", "Dockerfile*", "Procfile"]
+    metadata:
+      tags: [secagent-severity-high]
+      cwe: ["CWE-1327: Binding to an Unrestricted IP Address"]
+
+  - id: secagent.exposure.jupyter-empty-token
+    languages: [regex]
+    severity: ERROR
+    message: >-
+      Jupyter with an EMPTY token: anyone on the network runs code as this user.
+      Keep the token (or a password) and bind to 127.0.0.1.
+    pattern-regex: (ServerApp|NotebookApp)\.token\s*=\s*['"]{2}
+    paths: *scripts
+    metadata:
+      tags: [secagent-severity-critical]
+      cwe: ["CWE-306: Missing Authentication for Critical Function"]
+
+  - id: secagent.exposure.notebook-as-root
+    languages: [regex]
+    severity: WARNING
+    message: Notebook server running as root. Run it as a normal user, in a container if possible.
+    pattern-regex: (jupyter|notebook)\b.*--allow-root
+    paths: *scripts
+    metadata:
+      tags: [secagent-severity-medium]
+      cwe: ["CWE-250: Execution with Unnecessary Privileges"]
+
+  - id: secagent.exposure.mlflow-all-interfaces
+    languages: [regex]
+    severity: ERROR
+    message: >-
+      MLflow server on all interfaces; MLflow has no authentication by default.
+      Bind to 127.0.0.1 and put a reverse proxy with authentication in front.
+    pattern-regex: mlflow\s+(server|ui)\b.*--host[= ]['"]?0\.0\.0\.0
+    paths: *scripts
+    metadata:
+      tags: [secagent-severity-high]
+      cwe: ["CWE-306: Missing Authentication for Critical Function"]
+
+  - id: secagent.exposure.ray-dashboard-all-interfaces
+    languages: [regex]
+    severity: ERROR
+    message: >-
+      Ray dashboard / Jobs API on all interfaces: no authentication by default, anyone who reaches it
+      runs code (the flaw behind the ShadowRay campaigns has no patch). Bind to 127.0.0.1.
+    pattern-regex: (--dashboard-host[= ]['"]?0\.0\.0\.0|dashboard_host\s*=\s*['"]0\.0\.0\.0)
+    paths: *scripts
+    metadata:
+      tags: [secagent-severity-critical]
+      cwe: ["CWE-306: Missing Authentication for Critical Function"]
+
+  - id: secagent.exposure.langflow-all-interfaces
+    languages: [regex]
+    severity: ERROR
+    message: >-
+      Langflow on all interfaces: it executes Python by design. Keep it behind authentication
+      and bind to 127.0.0.1.
+    pattern-regex: (langflow\s+run\b.*--host[= ]['"]?0\.0\.0\.0|LANGFLOW_HOST\s*=\s*['"]?0\.0\.0\.0)
+    paths: *scripts
+    metadata:
+      tags: [secagent-severity-high]
+      cwe: ["CWE-306: Missing Authentication for Critical Function"]

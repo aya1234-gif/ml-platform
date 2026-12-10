@@ -1,0 +1,21 @@
+# secagent settings for this repository. Everything is optional.
+fail_on = "critical"              # critical | high | medium | never  (pipeline fails at or above)
+test_cmd = ""                     # e.g. "python -m pytest -q", "npm test", "go test ./...", "mvn -q test"
+llm = "auto"                      # auto: ANTHROPIC_API_KEY / OPENAI_BASE_URL / OCP_LLM_KEY if set; else no judge
+                                  # (code findings then stay UNJUDGED at the tool's severity)
+model = ""                        # e.g. "gpt-oss-20b" on the OCP gateway
+tools = []                        # [] = all: semgrep bandit gitleaks trivy osv-scanner pip-audit (a missing one
+                                  # is reported as NOT RUN, never skipped quietly)
+judge_budget = 40                 # most LLM judge calls per run, worst findings first
+tool_timeout = 900                # seconds per tool
+semgrep_config = "p/default"      # registry ruleset (needs internet), or a local rules folder;
+                                  # "" = secagent's own rule pack only (it always runs too)
+advisories_file = ""              # optional offline advisory file
+images = []                       # container images you deploy, scanned by trivy, e.g. ["registry.example/app:prod"]
+platform = "auto"                 # where fix requests open: auto | gitlab | github | git
+ignore_paths = []                 # e.g. ["docs/", "examples/"]
+ignore_rules = []                 # a tool's rule id, in full or its last part, e.g. ["B101"]
+
+[exposure]                        # where each dependency runs: internet | untrusted-input | internal | dev-only
+# flask = "internet"
+# pandas = "dev-only"

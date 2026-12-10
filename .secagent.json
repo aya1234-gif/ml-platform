@@ -1,0 +1,10 @@
+{
+  "ignore_paths": [
+    "tools/"
+  ],
+  "fail_on": "never",
+  "exposure": {
+    "fastapi": "internet",
+    "uvicorn": "internet"
+  }
+}

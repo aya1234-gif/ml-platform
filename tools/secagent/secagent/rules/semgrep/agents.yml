@@ -1,0 +1,112 @@
+# Coding-agent and MCP settings that hand an attacker the agent. Each hit lands on the offending value's line.
+rules:
+  - id: secagent.agents.mcp-unpinned-package
+    languages: [json]
+    severity: ERROR
+    message: >-
+      MCP server started with "$CMD $PKG" and no pinned version: a compromised new release runs on every
+      machine automatically. Pin an exact version (pkg@1.2.3, pkg==1.2.3).
+    patterns:
+      - pattern-inside: |
+          {..., "command": "$CMD", ..., "args": [..., $PKG, ...], ...}
+      - metavariable-regex:
+          metavariable: $CMD
+          regex: ^(npx|uvx|pipx|bunx)$
+      - pattern: $PKG
+      - metavariable-regex:
+          metavariable: $PKG
+          regex: ^"?(?![-/~.])(?!.*(@|==?)\d)[^"\s]+"?$
+    paths: &agentfiles
+      include: [".mcp.json", "mcp.json", "claude_desktop_config.json", "settings.json", "settings.local.json"]
+    metadata:
+      tags: [secagent-severity-high]
+      cwe: ["CWE-1357: Reliance on Insufficiently Trustworthy Component"]
+
+  - id: secagent.agents.mcp-secret-in-env
+    languages: [json]
+    severity: ERROR
+    message: >-
+      MCP server secret $K written in the config file. Reference an environment variable ("${VAR}")
+      or a vault, and rotate the value.
+    patterns:
+      - pattern-inside: |
+          "env": {...}
+      - pattern: |
+          "$K": "$V"
+      - metavariable-regex:
+          metavariable: $V
+          regex: ^(?!\$\{)\S{12,}$
+    paths: *agentfiles
+    metadata:
+      tags: [secagent-severity-critical]
+      cwe: ["CWE-798: Use of Hard-coded Credentials"]
+
+  - id: secagent.agents.mcp-plain-http
+    languages: [json]
+    severity: ERROR
+    message: >-
+      MCP server reached over plain http: tool results are instructions to your agent, and anyone on the
+      path can rewrite them. Use https and authentication.
+    patterns:
+      - pattern: |
+          "url": "$U"
+      - metavariable-regex:
+          metavariable: $U
+          regex: ^http://(?!localhost\b|127\.0\.0\.1\b|\[::1\])
+    paths: *agentfiles
+    metadata:
+      tags: [secagent-severity-high]
+      cwe: ["CWE-319: Cleartext Transmission of Sensitive Information"]
+
+  - id: secagent.agents.mcp-whole-home
+    languages: [json]
+    severity: WARNING
+    message: >-
+      MCP server handed a whole home directory or the disk ($DIR): everything in it (keys, tokens, other
+      projects) is one prompt injection away. Give it the project folder only.
+    patterns:
+      - pattern-inside: |
+          "args": [...]
+      - pattern: |
+          "$DIR"
+      - metavariable-regex:
+          metavariable: $DIR
+          regex: ^(/|~/?|/home/[^/]+/?|/Users/[^/]+/?)$
+    paths: *agentfiles
+    metadata:
+      tags: [secagent-severity-medium]
+      cwe: ["CWE-250: Execution with Unnecessary Privileges"]
+
+  - id: secagent.agents.any-shell-command
+    languages: [json]
+    severity: ERROR
+    message: >-
+      Agent allowed to run ANY shell command without asking. Allow specific commands
+      (e.g. Bash(pytest:*)) and keep the rest on ask.
+    patterns:
+      - pattern-inside: |
+          "allow": [...]
+      - pattern: |
+          "$R"
+      - metavariable-regex:
+          metavariable: $R
+          regex: ^((Bash|Shell)\(\*\)|\*)$
+    paths: *agentfiles
+    metadata:
+      tags: [secagent-severity-high]
+      cwe: ["CWE-862: Missing Authorization"]
+
+  - id: secagent.agents.approvals-bypassed
+    languages: [json]
+    severity: ERROR
+    message: >-
+      Agent approval prompts are disabled. Only acceptable inside a disposable sandbox with no secrets
+      and no network path to production.
+    pattern-either:
+      - pattern: |
+          "defaultMode": "bypassPermissions"
+      - pattern-regex: (?i)dangerously-?skip-?permissions
+    paths: *agentfiles
+    metadata:
+      tags: [secagent-severity-critical]
+      cwe: ["CWE-862: Missing Authorization"]

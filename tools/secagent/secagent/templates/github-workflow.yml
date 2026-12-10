@@ -1,0 +1,62 @@
+# secagent on GitHub Actions. Created by `secagent init`.
+#   every pull request   scan + judge + proven fixes; findings in the Security tab and on the PR (SARIF)
+#   push to main         same scan, keeps code scanning current
+#   every day 05:00 UTC  + live advisories (OSV, KEV, EPSS) + opens a fix pull request
+#   CodeQL               deeper code analysis, on the same events
+# Dependency upgrades: Dependabot (.github/dependabot.yml, created by secagent init).
+# Secrets (Settings > Secrets and variables > Actions): OCP_LLM_KEY or ANTHROPIC_API_KEY (optional).
+name: secagent
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+  schedule:
+    - cron: "0 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write          # push the fix branch
+  pull-requests: write     # open the fix pull request
+  security-events: write   # upload SARIF
+
+jobs:
+  secagent:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with: { python-version: "3.12" }
+      - name: Install secagent and the tools it runs
+        run: |
+          pip install -q "__SECAGENT_PIP__"
+          mkdir -p "$HOME/.local/bin" && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          BIN="$HOME/.local/bin" sh "$(python -c 'import secagent,os;print(os.path.join(os.path.dirname(secagent.__file__),"templates","install-engines.sh"))')"
+          pip install -q -r requirements.txt 2>/dev/null || true
+      - name: Scan, judge, rank, fix
+        env:
+          OCP_LLM_KEY: ${{ secrets.OCP_LLM_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          EXTRA=""
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then EXTRA="--online --mr"; fi
+          secagent . --fix --out secagent_out $EXTRA
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
+        if: always()
+        with: { sarif_file: secagent_out/report.sarif, category: secagent }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with: { name: secagent-report, path: secagent_out/ }
+
+  codeql:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [__CODEQL_LANGS__]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
+        with: { languages: "${{ matrix.language }}", build-mode: none }
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6

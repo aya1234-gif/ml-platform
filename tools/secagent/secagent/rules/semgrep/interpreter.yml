@@ -1,0 +1,34 @@
+# Embedded interpreters that run whatever string they get (pyLoad CVE-2023-0297 went through js2py).
+rules:
+  - id: secagent.code.js2py-eval
+    languages: [python]
+    severity: ERROR
+    message: >-
+      js2py evaluates JavaScript with access to Python objects: a string from outside becomes code on the
+      server. Do not evaluate input; parse the data you need, or run the script in a real sandbox.
+    patterns:
+      - pattern-either:
+          - pattern: js2py.eval_js($X, ...)
+          - pattern: js2py.eval_js6($X, ...)
+          # pyLoad CVE-2023-0297: the function is chosen at run time, then called
+          - patterns:
+              - pattern-either:
+                  - pattern: (js2py.$F if $C else $G)($X, ...)
+                  - pattern: ($G if $C else js2py.$F)($X, ...)
+              - metavariable-regex:
+                  metavariable: $F
+                  regex: ^eval_js6?$
+          - pattern: js2py.EvalJs(...).execute($X, ...)
+          - pattern: js2py.EvalJs(...).eval($X, ...)
+          - patterns:
+              - pattern-inside: |
+                  $CTX = js2py.EvalJs(...)
+                  ...
+              - pattern-either:
+                  - pattern: $CTX.execute($X, ...)
+                  - pattern: $CTX.eval($X, ...)
+      - pattern-not: js2py.eval_js("...", ...)
+      - pattern-not: js2py.eval_js6("...", ...)
+    metadata:
+      tags: [secagent-severity-high]
+      cwe: ["CWE-94: Improper Control of Generation of Code ('Code Injection')"]

@@ -1,0 +1,70 @@
+# secagent on GitLab CI. Created by `secagent init`. Include it from your .gitlab-ci.yml:
+#   include: { local: '.gitlab/secagent.gitlab-ci.yml' }
+#
+# What runs, automatically:
+#   every merge request    scan + judge + proven fixes as a patch; findings in the MR security widget
+#   default branch         same scan, to keep the security dashboard current
+#   nightly schedule       + live advisories (OSV, KEV, EPSS) + opens a fix merge request + Renovate upgrades
+#                          create the schedule once:  secagent init --schedule  (or CI/CD > Schedules)
+#
+# CI/CD variables (Settings > CI/CD > Variables, masked + protected):
+#   ANTHROPIC_API_KEY       optional: Claude judges findings and proposes fixes (or OPENAI_BASE_URL + OPENAI_API_KEY
+#                           for an OpenAI-compatible gateway). Without a key, code findings stay UNJUDGED
+#                           at the tool's severity.
+#   SECAGENT_GITLAB_TOKEN   project access token, scope write_repository: lets the nightly job open fix MRs
+#   RENOVATE_TOKEN          optional: project access token (api, write_repository) to enable the Renovate job
+#   SECAGENT_IMAGE          optional: your built secagent image (Dockerfile in the secagent repo), every tool inside
+#   SECAGENT_ENGINES        optional: 0 skips installing Semgrep, Bandit, Gitleaks, OSV-Scanner, Trivy, pip-audit;
+#                           secagent orchestrates tools, so without them it checks nothing (each is reported NOT RUN)
+#
+# Needs a GitLab Runner (Docker executor). No runner yet? Run on a laptop: secagent . --fix --mr
+
+stages: [security]
+
+variables:
+  SECAGENT_IMAGE: python:3.12-slim
+  SECAGENT_PIP: "secagent[tls] @ git+${CI_SERVER_URL}/__SECAGENT_REPO__.git"   # or: ./tools/secagent
+
+.secagent-setup: &secagent-setup
+  - |
+    if ! command -v secagent >/dev/null; then
+      apt-get update -qq && apt-get install -y -qq git curl >/dev/null
+      pip install -q "$SECAGENT_PIP"
+      if [ "${SECAGENT_ENGINES:-1}" = "1" ]; then
+        sh "$(python -c 'import secagent,os;print(os.path.join(os.path.dirname(secagent.__file__),"templates","install-engines.sh"))')" || { echo "secagent: the tools did not install, nothing would be checked"; exit 1; }
+      fi
+    fi
+  - |  # what the tests need, so they can prove the fixes (requirements-test.txt when the full stack is heavy)
+    if [ -f requirements-test.txt ]; then pip install -q -r requirements-test.txt || true
+    elif [ -f requirements.txt ]; then pip install -q -r requirements.txt 2>/dev/null || true; fi
+
+secagent:
+  stage: security
+  image: $SECAGENT_IMAGE
+  before_script: *secagent-setup
+  script:
+    - |
+      EXTRA=""
+      if [ "$CI_PIPELINE_SOURCE" = "schedule" ]; then EXTRA="--online --mr"; fi
+      secagent . --fix --out secagent_out $EXTRA
+  artifacts:
+    when: always
+    paths: [secagent_out/]
+    reports:
+      sast: secagent_out/gl-sast-report.json
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+renovate:
+  stage: security
+  image: renovate/renovate:39       # pin to a digest in production
+  variables:
+    RENOVATE_PLATFORM: gitlab
+    RENOVATE_ENDPOINT: $CI_API_V4_URL
+    RENOVATE_REPOSITORIES: $CI_PROJECT_PATH
+  script:
+    - renovate
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $RENOVATE_TOKEN
